@@ -196,7 +196,7 @@ The plugin also registers **Simagic P700 haptics (via base)** for P700 pedals wi
 
 - Tested with a P700 behind an Alpha EVO: SimHub's test button on all pedals, and effects during a 14 minute session in F1 25, without SimPro running.
 - SimPro does not have to run. After the base is switched on, the pedals only vibrate once a program has given them a session. The plugin does that itself after about 3 seconds, unless SimPro was faster.
-- Turn off the pedal vibration effects in SimPro, otherwise both programs control the reactors.
+- SimPro can run at the same time (tested with the test button). The pedals pause for about 2 seconds when SimPro starts. Turn off its pedal vibration effects, otherwise both programs control the reactors.
 - A vibration ends by itself after one second if SimHub stops responding.
 
 `.\test.ps1` checks the messages without SimHub or pedals.

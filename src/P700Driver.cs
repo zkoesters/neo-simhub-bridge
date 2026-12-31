@@ -108,13 +108,24 @@ namespace NeoXOverBase
 
         private void WatchHeartbeat()
         {
-            try { while (!exit && WaitForHeartbeat(input, HeartbeatTimeoutMs, () => exit, AnswerSessionRequest)) { } }
+            try { while (!exit && WaitForHeartbeat(input, HeartbeatTimeoutMs, () => exit, FollowSession)) { } }
             catch (Exception e) { if (!exit) Logging.Current.Info("P700 (via base): connection lost. " + e.Message); }
             connected = false;
         }
 
-        private void AnswerSessionRequest(byte[] report, int length)
+        private void FollowSession(byte[] report, int length)
         {
+            int current;
+            byte[] chipId;
+            if (!P700Protocol.ReadConnection(report, length, out current, out chipId)) return;
+            bool changed;
+            lock (sync)
+            {
+                changed = scheduler.Session != current;
+                scheduler.Session = current;
+            }
+            if (changed) Logging.Current.Info("P700 (via base): " + (current == P700Protocol.NoSession ? "no session" : "session " + current));
+
             byte[] reply = session.Next(report, length, clock.ElapsedMilliseconds);
             if (reply != null) Interlocked.Exchange(ref sessionReply, reply);
         }
@@ -129,7 +140,7 @@ namespace NeoXOverBase
                     if (reply != null && !exit)
                     {
                         output.SetFeature(reply);
-                        Logging.Current.Info("P700 (via base): the pedals had no session, sent them one.");
+                        Logging.Current.Info("P700 (via base): gave the pedals a session.");
                     }
 
                     bool last = exit;   // read before Next, so the final round still sees every stop

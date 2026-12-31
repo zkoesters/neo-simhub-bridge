@@ -25,7 +25,7 @@ Feature report `80` on the controller interface, 64 bytes, padded with zeros. Re
 | Byte | Content |
 |---|---|
 | 0–2 | `80 1e 89` |
-| 3 | session id of the device, here `04` |
+| 3 | session id of the device, here `04`. The pedals ignore commands with another session |
 | 4–5 | message type `02 03` |
 | 6–7 | length of the message from byte 10, high byte first |
 | 8–9 | number of packets and packet number, `01 01` |
@@ -44,7 +44,7 @@ Example, motor 2 with 54 % and 24 Hz: `80 1e 89 04 02 03 00 0f 01 01 08 01 1a 0b
 
 SimPro keeps the session alive with two messages, each about every 2 seconds: `80 1e 89 04 02 04` (connection acknowledged: session id, chip id of the pedals) and `80 1e 89 04 04 04` (heartbeat acknowledged: session id). The plugin does not repeat them: after a single answer the pedals kept their session for more than 40 minutes, including a game session, and also through a restart of SimHub.
 
-After power-on the pedals have no session. They ask for one about every second with input report `02 1e 88 ff 01 04`, where `ff` means no session. The payload holds the chip id (field 2), firmware version (3), connection mode (4) and product id (6, `0x3060000` for the P700). SimPro answers with the `02 04` message above. Its code writes the same session id to byte 3 and field 1. With a session, the pedals send the request with that id in byte 3, plus a heartbeat `02 1e 88 04 03 04`. Sent once by hand without SimPro, the answer made the pedals switch to session 4 within a second, and they vibrated again. The plugin sends it to a P700 that has asked for 3 seconds, so SimPro can answer first.
+After power-on the pedals have no session. They ask for one about every second with input report `02 1e 88 ff 01 04`, where `ff` means no session. The payload holds the chip id (field 2), firmware version (3), connection mode (4) and product id (6, `0x3060000` for the P700). SimPro answers with the `02 04` message above. SimPro picks the session id each time it connects (3 and 4 seen) and writes it to byte 3 and field 1. If the pedals already have a session, SimPro replaces it when it starts: they report no session (`ff`) and have the new one about 2 seconds later. With a session, the pedals send the request with that id in byte 3, plus a heartbeat `02 1e 88 04 03 04`. The plugin reads the current session from there and sends nothing until it knows it. Sent once by hand without SimPro, the answer made the pedals switch to session 4 within a second, and they vibrated again. The plugin sends it to a P700 that has asked for 3 seconds, so SimPro can answer first.
 
 ## SimPro telemetry (observed only)
 

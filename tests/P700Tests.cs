@@ -16,13 +16,13 @@ static class P700Tests
     static int Main()
     {
         // recorded from SimPro 3.2.7 with an Alpha EVO
-        Check("start motor 2, 54 %, 24 Hz", Is(P700Protocol.Start(1, 54, 24, 6000), "801e89040203000f0101 08011a0b 0802 1036 1818 20f02e 3004"));
-        Check("start motor 2, 50 %, 35 Hz", Is(P700Protocol.Start(1, 50, 35, 6000), "801e89040203000f0101 08011a0b 0802 1032 1823 20f02e 3004"));
-        Check("start motor 3, 74 %, 35 Hz", Is(P700Protocol.Start(2, 74, 35, 6000), "801e89040203000f0101 08011a0b 0803 104a 1823 20f02e 3004"));
-        Check("start motor 3, 51 %, 50 Hz", Is(P700Protocol.Start(2, 51, 50, 6000), "801e89040203000f0101 08011a0b 0803 1033 1832 20f02e 3004"));
-        Check("stop motor 2", Is(P700Protocol.Stop(1), "801e8904020300080101 08011a04 0802 3004"));
-        Check("stop motor 3", Is(P700Protocol.Stop(2), "801e8904020300080101 08011a04 0803 3004"));
-        Check("limits strength and frequency", Hex(P700Protocol.Start(1, 250, 90, 1000)) == Hex(P700Protocol.Start(1, 100, 50, 1000)));
+        Check("start motor 2, 54 %, 24 Hz", Is(P700Protocol.Start(4, 1, 54, 24, 6000), "801e89040203000f0101 08011a0b 0802 1036 1818 20f02e 3004"));
+        Check("start motor 2, 50 %, 35 Hz", Is(P700Protocol.Start(4, 1, 50, 35, 6000), "801e89040203000f0101 08011a0b 0802 1032 1823 20f02e 3004"));
+        Check("start motor 3, 74 %, 35 Hz", Is(P700Protocol.Start(4, 2, 74, 35, 6000), "801e89040203000f0101 08011a0b 0803 104a 1823 20f02e 3004"));
+        Check("start motor 3, 51 %, 50 Hz", Is(P700Protocol.Start(4, 2, 51, 50, 6000), "801e89040203000f0101 08011a0b 0803 1033 1832 20f02e 3004"));
+        Check("stop motor 2", Is(P700Protocol.Stop(4, 1), "801e8904020300080101 08011a04 0802 3004"));
+        Check("stop motor 3", Is(P700Protocol.Stop(4, 2), "801e8904020300080101 08011a04 0803 3004"));
+        Check("limits strength and frequency", Hex(P700Protocol.Start(4, 1, 250, 90, 1000)) == Hex(P700Protocol.Start(4, 1, 100, 50, 1000)));
 
         byte[] pedals = Bytes("021f88000106 0509 7036 1001"), wheel = Bytes("021f88000105 0508 7036 1001");
         Check("recognises the P700 heartbeat", P700Protocol.IsPedalHeartbeat(pedals, pedals.Length));
@@ -53,9 +53,26 @@ static class P700Tests
         responder.Next(asks, 64, 0);
         Check("starts waiting again after a pause", responder.Next(asks, 64, 60000) == null);
 
-        string start = Hex(P700Protocol.Start(1, 40, 30, P700Scheduler.DurationMs)), stop = Hex(P700Protocol.Stop(1));
+        int read; byte[] chipId;
+        byte[] connected = request("03", "0803" + rest);
+        Check("reads the session SimPro picked", P700Protocol.ReadConnection(connected, 64, out read, out chipId) && read == 3);
+        Check("reads a missing session", P700Protocol.ReadConnection(asks, 64, out read, out chipId) && read == P700Protocol.NoSession);
+        Check("ignores the session of other models", !P700Protocol.ReadConnection(request("03", "0803" + rest.Replace("80809818", "80808818")), 64, out read, out chipId));
+        Check("addresses the session it is given", Is(P700Protocol.Start(3, 1, 54, 24, 6000), "801e89030203000f0101 08011a0b 0802 1036 1818 20f02e 3003"));
 
-        var s = new P700Scheduler();
+        var f = new P700Scheduler();
+        f.Update(1, 40, 30, 0);
+        Check("sends nothing without a session", f.Next(0) == null && f.IsIdle);
+        f.Session = 4;
+        Check("starts once there is a session", Hex(f.Next(30)) == Hex(P700Protocol.Start(4, 1, 40, 30, P700Scheduler.DurationMs)));
+        f.Session = 3; f.Update(1, 40, 30, 530);
+        Check("follows a session change", Hex(f.Next(530)) == Hex(P700Protocol.Start(3, 1, 40, 30, P700Scheduler.DurationMs)));
+        f.Update(1, 0, 0, 560);
+        Check("stops with the new session", Hex(f.Next(560)) == Hex(P700Protocol.Stop(3, 1)));
+
+        string start = Hex(P700Protocol.Start(4, 1, 40, 30, P700Scheduler.DurationMs)), stop = Hex(P700Protocol.Stop(4, 1));
+
+        var s = new P700Scheduler { Session = 4 };
         s.Update(0, 0, 0, 0); s.Update(1, 0, 0, 0);
         Check("sends nothing while idle", s.Next(0) == null && s.IsIdle);
         s.Update(1, 40, 30, 10);
@@ -68,17 +85,17 @@ static class P700Tests
         Check("keeps the command interval", s.Next(520) == null);
         Check("stops once", Hex(s.Next(535)) == stop && s.IsIdle && s.Next(600) == null);
 
-        s = new P700Scheduler();
+        s = new P700Scheduler { Session = 4 };
         s.Update(1, 40, 30, 0); s.Next(0);
         s.Update(0, 80, 30, 30); s.Update(1, 0, 0, 30); s.Update(2, 80, 30, 30);
         Check("sends stops before starts", Hex(s.Next(30)) == stop);
 
-        s = new P700Scheduler();
+        s = new P700Scheduler { Session = 4 };
         s.Update(1, 40, 30, 0); s.Next(0);
         Check("stops when SimHub goes silent", Hex(s.Next(P700Scheduler.StaleAfterMs + 1)) == stop);
 
         // a second of constant changes on all motors
-        s = new P700Scheduler();
+        s = new P700Scheduler { Session = 4 };
         var sent = new List<byte[]>();
         for (int t = 0; t < 1000; t += 5)
         {

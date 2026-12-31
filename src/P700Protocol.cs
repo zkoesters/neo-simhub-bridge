@@ -13,28 +13,30 @@ namespace NeoXOverBase
         public const int MinFrequency = 10, MaxFrequency = 50;   // same limits as SimHub's USB driver
 
         private const int ReportLength = 64;
-        // The pedals ignore commands until SimPro or this plugin has given them a session. 4 is the one SimPro uses.
-        private const int SessionId = 4, NoSession = 0xff;
+        // The pedals only accept commands with their current session. SimPro picks a number each time it connects
+        // (3 and 4 seen), so always use the one the pedals report. NewSession is what this plugin gives them.
+        public const int NoSession = 0xff;
+        private const int NewSession = 4;
         private const int ProductId = 0x3060000;   // Simagic's own id of the P700, not the USB one
 
         /// <summary>Feature report that starts one motor. It stops by itself after durationMs.</summary>
-        public static byte[] Start(int motor, int strength, int frequency, int durationMs)
+        public static byte[] Start(int session, int motor, int strength, int frequency, int durationMs)
         {
             var fields = new List<byte>();
             AddField(fields, 1, MotorId(motor));
             AddField(fields, 2, Clamp(strength, 0, 100));
             AddField(fields, 3, Clamp(frequency, MinFrequency, MaxFrequency));
             AddField(fields, 4, durationMs);
-            AddField(fields, 6, SessionId);
-            return Haptics(fields);
+            AddField(fields, 6, session);
+            return Haptics(session, fields);
         }
 
-        public static byte[] Stop(int motor)
+        public static byte[] Stop(int session, int motor)
         {
             var fields = new List<byte>();
             AddField(fields, 1, MotorId(motor));
-            AddField(fields, 6, SessionId);
-            return Haptics(fields);
+            AddField(fields, 6, session);
+            return Haptics(session, fields);
         }
 
         /// <summary>True if this input report of the base says that a P700 is connected to it.</summary>
@@ -46,39 +48,53 @@ namespace NeoXOverBase
         }
 
         /// <summary>
-        /// The report that gives the pedals their session, if this input report is a P700 asking for one.
+        /// The report that gives the pedals a session, if this input report is a P700 asking for one.
         /// Otherwise null, also for other pedal models and for pedals that already have a session.
         /// </summary>
         public static byte[] SessionReply(byte[] r, int length)
         {
-            if (length < 10 || r[0] != 0x02 || r[1] != 0x1e || r[2] != 0x88 || r[3] != NoSession || r[4] != 0x01 || r[5] != 0x04
-                || r[8] != 1 || r[9] != 1) return null;
-            int end = 10 + (r[6] << 8 | r[7]);
-            if (end > length) return null;
+            int session;
+            byte[] chipId;
+            if (!ReadConnection(r, length, out session, out chipId) || session != NoSession || chipId == null || chipId.Length == 0) return null;
 
-            byte[] chipId = null;
+            var body = new List<byte>();
+            AddField(body, 1, NewSession);
+            body.Add(0x12);
+            body.Add((byte)chipId.Length);
+            body.AddRange(chipId);
+            return Report(NewSession, 0x04, body);
+        }
+
+        /// <summary>
+        /// Reads the connection report of a P700. It comes about every second without a session (NoSession)
+        /// and every two seconds with one. False for every other report and other pedal models.
+        /// </summary>
+        public static bool ReadConnection(byte[] r, int length, out int session, out byte[] chipId)
+        {
+            session = NoSession;
+            chipId = null;
+            if (length < 10 || r[0] != 0x02 || r[1] != 0x1e || r[2] != 0x88 || r[4] != 0x01 || r[5] != 0x04
+                || r[8] != 1 || r[9] != 1) return false;
+            int end = 10 + (r[6] << 8 | r[7]);
+            if (end > length) return false;
+
             long product = 0;
             for (int pos = 10; pos < end; )
             {
                 long tag, value;
-                if (!ReadVarint(r, end, ref pos, out tag) || !ReadVarint(r, end, ref pos, out value)) return null;
+                if (!ReadVarint(r, end, ref pos, out tag) || !ReadVarint(r, end, ref pos, out value)) return false;
                 if ((tag & 7) == 2)
                 {
-                    if (value < 0 || value > end - pos) return null;
+                    if (value < 0 || value > end - pos) return false;
                     if (tag >> 3 == 2) { chipId = new byte[value]; Array.Copy(r, pos, chipId, 0, (int)value); }
                     pos += (int)value;
                 }
-                else if ((tag & 7) != 0) return null;
+                else if ((tag & 7) != 0) return false;
                 else if (tag >> 3 == 6) product = value;
             }
-            if (product != ProductId || chipId == null || chipId.Length == 0) return null;
-
-            var body = new List<byte>();
-            AddField(body, 1, SessionId);
-            body.Add(0x12);
-            body.Add((byte)chipId.Length);
-            body.AddRange(chipId);
-            return Report(0x04, body);
+            if (product != ProductId) return false;
+            session = r[3];
+            return true;
         }
 
         private static bool ReadVarint(byte[] r, int end, ref int pos, out long value)
@@ -100,18 +116,18 @@ namespace NeoXOverBase
             return motor + 1;
         }
 
-        private static byte[] Haptics(List<byte> haptics)
+        private static byte[] Haptics(int session, List<byte> haptics)
         {
             // protobuf message { 1: 1, 3: haptics }
             var body = new List<byte> { 0x08, 0x01, 0x1a, (byte)haptics.Count };
             body.AddRange(haptics);
-            return Report(0x03, body);
+            return Report(session, 0x03, body);
         }
 
-        private static byte[] Report(byte command, List<byte> body)
+        private static byte[] Report(int session, byte command, List<byte> body)
         {
             var report = new byte[ReportLength];
-            new byte[] { 0x80, 0x1e, 0x89, SessionId, 0x02, command, 0x00, (byte)body.Count, 0x01, 0x01 }.CopyTo(report, 0);
+            new byte[] { 0x80, 0x1e, 0x89, (byte)session, 0x02, command, 0x00, (byte)body.Count, 0x01, 0x01 }.CopyTo(report, 0);
             body.CopyTo(report, 10);
             return report;
         }
@@ -166,6 +182,9 @@ namespace NeoXOverBase
         private long lastUpdate, lastCommand = long.MinValue / 2;
         private int next;
 
+        /// <summary>The session the pedals reported last. Nothing is sent without one.</summary>
+        public int Session = P700Protocol.NoSession;
+
         public void Update(int motor, int strength, int frequency, long now)
         {
             motors[motor].Strength = Math.Max(0, Math.Min(100, strength));
@@ -185,6 +204,11 @@ namespace NeoXOverBase
         public byte[] Next(long now)
         {
             if (now - lastUpdate > StaleAfterMs) StopAll();
+            if (Session == P700Protocol.NoSession)
+            {
+                for (int i = 0; i < motors.Length; i++) motors[i].SentStrength = 0;   // start again with the next session
+                return null;
+            }
             if (now - lastCommand < CommandIntervalMs) return null;
 
             for (int i = 0; i < motors.Length; i++)
@@ -192,7 +216,7 @@ namespace NeoXOverBase
                 if (motors[i].Strength > 0 || motors[i].SentStrength == 0) continue;
                 motors[i].SentStrength = 0;
                 lastCommand = now;
-                return P700Protocol.Stop(i);
+                return P700Protocol.Stop(Session, i);
             }
             for (int n = 0; n < motors.Length; n++)
             {
@@ -204,7 +228,7 @@ namespace NeoXOverBase
                 motors[i].SentFrequency = m.Frequency;
                 motors[i].SentAt = lastCommand = now;
                 next = i + 1;
-                return P700Protocol.Start(i, m.Strength, m.Frequency, DurationMs);
+                return P700Protocol.Start(Session, i, m.Strength, m.Frequency, DurationMs);
             }
             return null;
         }
