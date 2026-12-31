@@ -190,6 +190,17 @@ The plugin also registers **Simagic GT Neo (via base)**: 73 LEDs (10 buttons, 4 
 
 SimHub buttons 15 to 18 set the colour of the selected encoder position.
 
+## P700 pedal haptics (experimental)
+
+The plugin also registers **Simagic P700 haptics (via base)** for P700 pedals with haptic reactors that are connected to the base instead of USB. It works like SimHub's own haptic pedals device: add it under *Devices*, then set up the effects per pedal. Use SimHub's regular device if the pedals are connected by USB.
+
+- Tested with a P700 behind an Alpha EVO: SimHub's test button on all pedals, and effects during a 14 minute session in F1 25, without SimPro running.
+- SimPro does not have to run. After the base is switched on, the pedals only vibrate once a program has given them a session. The plugin does that itself after about 3 seconds, unless SimPro was faster.
+- Turn off the pedal vibration effects in SimPro, otherwise both programs control the reactors.
+- A vibration ends by itself after one second if SimHub stops responding.
+
+`.\test.ps1` checks the messages without SimHub or pedals.
+
 The protocol is described in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Notes
